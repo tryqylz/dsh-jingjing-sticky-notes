@@ -31,12 +31,23 @@ DeepSeek Harness into local Markdown notes. Notes live in the right sidebar, whe
 compare, rename, and insert them back into the composer — whole or by selection. Each note can also
 open as a draggable, resizable in-app floating window, so several notes can be compared at once.
 
+Standard LaTeX math in the body is typeset directly, and any note can be handed to DSH's native
+Markdown preview on the right.
+
 When a long conversation makes you scroll back for that table, checklist, or conclusion again and
 again, this panel is your scratch pad.
 
 ## Installation
 
 Requires DeepSeek Harness 0.2.x (desktop and Web; developed against `0.2.1-rc.2`). No extra runtime dependencies.
+
+The JavaScript of KaTeX 0.18.7 and a font-free copy of its official CSS are inlined into `client.js`: math
+typesetting makes no network request and uses no CDN. Fonts are reused from the same-version KaTeX
+fonts DSH already loads; when the host has none, math falls back to serif glyphs and stays visible.
+
+`client.js` is now 450,752 bytes (KaTeX 0.18.7's JavaScript 272,715 bytes plus the font-free CSS
+19,705 bytes), or 113,886 bytes after `gzip -9`. The previous version was 143,322 / 30,507 bytes, so it
+grows by about 300 KiB (about 81 KiB compressed).
 
 ```sh
 # desktop
@@ -72,7 +83,7 @@ See [technical details](https://github.com/tryqylz/dsh-jingjing-sticky-notes/blo
 
 ![Note detail with the insert action bar](https://raw.githubusercontent.com/tryqylz/dsh-jingjing-sticky-notes/main/docs/images/note-detail.png)
 
-*Edit the title and body, then use the action bar to insert the whole note or a selection, insert it as a file, copy it, switch its scope, or move it to the recycle bin.*
+*Edit the title and body, then use the action bar to insert the whole note or a selection, insert it as a file, copy it, switch its scope, open the native preview, or move it to the recycle bin.*
 
 ### Floating notes
 
@@ -108,9 +119,21 @@ See [technical details](https://github.com/tryqylz/dsh-jingjing-sticky-notes/blo
 
 ### Detail view
 - The action bar sits at the top: insert whole note, insert selection, insert as file, copy,
-  make global / move to workspace, move to the recycle bin;
+  make global / move to workspace, native preview, move to the recycle bin;
 - Edit title and body with a Markdown preview, and switch visibility;
 - The "Open in floating window" button in the title row turns this note into a floating window.
+
+### Math
+- Standard LaTeX in the body: inline `$…$` and `\(…\)`; the opening delimiter of a block `$$…$$` or
+  `\[…\]` must start its line (the closing one may end the same line), while a `$$…$$` in the middle of
+  a line is typeset as display math;
+- Typeset with KaTeX 0.18.7, reusing the same-version KaTeX fonts DSH has already loaded;
+- `$` inside code fences and inline code stays literal; `$5-$10`, `$HOME/$PATH` and `$a=$b` are not
+  treated as math;
+- Invalid TeX shows as red source text that stays selectable; a single formula over 4096 characters, or
+  a page without KaTeX, falls back to code styling — the rest of the note still renders;
+- KaTeX only: dsh-ui / GenUI fences are not rendered and appear as plain code blocks, both in the panel
+  and in the native preview.
 
 ### Floating notes (new)
 - The "Open in floating window" action on a card or in the detail view opens the note as its own tab
@@ -120,10 +143,26 @@ See [technical details](https://github.com/tryqylz/dsh-jingjing-sticky-notes/blo
   session and restores it after a reload/restart;
 - Several note windows can be open at once for comparison. Floating notes are **read-only**: copy,
   insert whole note, and insert selection still work, but edit in the detail view;
+- The floating toolbar also has a "Native preview" button, so there is no need to go back to the
+  detail view;
 - The notes toolbar has a "Close all floating notes" button that closes every note float of the
   current session at once — the recovery path when a window was dragged off screen;
 - Floats belong to the current session; they hide when you switch chats or open a global page such as
   Settings, and come back with the chat.
+
+### Native preview
+- "Native preview" in the detail action bar and in the floating toolbar hands the note's `.md` file to
+  DSH's native document preview on the right; the button tooltip says dsh-ui fences show as code blocks;
+- Math, images, GFM tables, code highlighting and frontmatter fields are rendered by the host; the
+  plugin does not duplicate them;
+- The opened preview is a read-only host view: insert back, floating compare and favorite stay in the
+  notes panel;
+- dsh-ui fences appear as plain code blocks in the native preview;
+- Workspace and global notes both get the button. A missing source chat falls back to the current chat.
+  Whether a file outside the workspace can be read is up to the host: the host reports a read failure in
+  the preview panel itself, and the plugin side shows "Could not open the native preview";
+- Without a file path, or when the host has no `openResource`, the button is hidden; failures to build
+  the address or open it show a toast.
 
 ### Recycle bin
 - Deleting a note moves it into the recycle bin first: workspace notes go to that workspace's
@@ -138,9 +177,9 @@ See [technical details](https://github.com/tryqylz/dsh-jingjing-sticky-notes/blo
 
 ### More
 - Every note is a local `.md` file with frontmatter — editable in any editor, friendly to Git;
-- Markdown rendering: headings, lists, task checkboxes, tables, code fences, quotes, links, bold and
-  italic. Content is escaped before rendering; links are limited to `http(s)://`, `mailto:`, `#`,
-  and `/`;
+- Markdown rendering: headings, lists, task checkboxes, tables, code fences, quotes, links, bold,
+  italic and math. Content is escaped before rendering; links are limited to `http(s)://`, `mailto:`,
+  `#`, and `/`;
 - **Multilingual**: the UI follows DSH's language switch (Settings → General → Language) between
   Chinese and English live, with no reload; error messages and generated "whole chat" content follow
   the active language too;
@@ -156,11 +195,13 @@ See [technical details](https://github.com/tryqylz/dsh-jingjing-sticky-notes/blo
 3. Act directly in the list, or open a card to read the full Markdown; the workspace view groups
    notes by source chat, and archived chats carry an "Archived" chip;
 4. Insert it back with "Insert whole note", "Insert selection", or "Insert as file";
-5. To see several notes at once, click "Open in floating window" on a card; floats can be moved,
+5. For full native rendering (math, images, tables, highlighting, frontmatter), click "Native preview"
+   in the detail view or in the floating toolbar;
+6. To see several notes at once, click "Open in floating window" on a card; floats can be moved,
    resized, and docked back into the sidebar;
-6. If a floating window was moved out of sight, return to the notes panel and click "Close all
+7. If a floating window was moved out of sight, return to the notes panel and click "Close all
    floating notes" in the toolbar;
-7. Deleted notes wait in the recycle bin at the end of the list — restore them one by one, or empty
+8. Deleted notes wait in the recycle bin at the end of the list — restore them one by one, or empty
    the bin after the warning.
 
 ## More documentation

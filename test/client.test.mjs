@@ -443,3 +443,215 @@ test('sessionDisplayTitle reads the catalog display title', async () => {
   assert.equal(title(null, 's1'), null)
   assert.equal(title(catalog, null), null)
 })
+
+test('renderMarkdown typesets standard LaTeX and reads both delimiter sets', async () => {
+  const { plugin } = await loadClient()
+  const { renderMarkdown, katexVersion } = plugin.__internals
+  assert.equal(katexVersion, '0.18.7')
+
+  const inline = renderMarkdown('质能方程 $E=mc^2$，以及 \\( \\pi r^2 \\)。')
+  assert.match(inline, /class="katex"/)
+  assert.doesNotMatch(inline, /\$E=mc\^2\$/)
+  assert.equal((inline.match(/class="katex"/g) ?? []).length, 2)
+
+  const display = renderMarkdown('推导：\n\n$$\n\\int_{0}^{1} x^{2}\\,dx = \\frac{1}{3}\n$$')
+  assert.match(display, /dsn-math-block/)
+  assert.match(display, /katex-display/)
+  assert.match(display, /<p>推导：<\/p>/)
+  assert.doesNotMatch(display, /\$\$/)
+
+  // An opener glued to the paragraph above still owns the formula block.
+  const hugging = renderMarkdown('公式：\n$$\nx=1\n$$')
+  assert.match(hugging, /dsn-math-block/)
+  assert.match(hugging, /<p>公式：<\/p>/)
+  assert.doesNotMatch(hugging, /\$\$/)
+
+  // The bracket spelling is the second display form.
+  assert.match(renderMarkdown('\\[\nx^2\n\\]'), /dsn-math-block/)
+  // A one-line $$ pair inside a sentence is display math too.
+  assert.match(renderMarkdown('中间 $$x^2$$ 结束'), /katex-display/)
+  // Headings, tables and list items go through the same inline renderer.
+  assert.match(renderMarkdown('## $x^2$ 标题'), /<h2><span class="katex"/)
+  assert.match(renderMarkdown('| a | b |\n| --- | --- |\n| $x$ | 1 |'), /<td><span class="katex"/)
+  assert.match(renderMarkdown('- $x$\n- 普通'), /<li><span class="katex"/)
+})
+
+test('renderMarkdown keeps prices, shell variables and code spans out of KaTeX', async () => {
+  const { plugin } = await loadClient()
+  const render = plugin.__internals.renderMarkdown
+
+  for (const input of ['价格 $5 和 $6 不算公式。', '$5-$10', '$HOME/$PATH', '$a=$b']) {
+    assert.doesNotMatch(render(input), /class="katex"/, input)
+  }
+
+  const code = render('用 `$x$` 表示变量。')
+  assert.doesNotMatch(code, /class="katex"/)
+  assert.match(code, /<code>\$x\$<\/code>/)
+
+  const fenced = render('```\n$x$\n```')
+  assert.doesNotMatch(fenced, /class="katex"/)
+  assert.match(fenced, /<pre><code>\$x\$<\/code><\/pre>/)
+
+  // An escaped dollar stays text and loses its backslash.
+  const escaped = render('价格 \\$5')
+  assert.match(escaped, /<p>价格 \$5<\/p>/)
+  assert.doesNotMatch(escaped, /class="katex"/)
+})
+
+test('renderMarkdown survives broken, oversized and unterminated formulas', async () => {
+  const { plugin } = await loadClient()
+  const render = plugin.__internals.renderMarkdown
+
+  // An unterminated $$ used to swallow every following block.
+  const unclosed = render('$$\n未闭合\n\n## 标题\n\n- 列表\n\n```js\ncode\n```')
+  assert.match(unclosed, /<h2>标题<\/h2>/)
+  assert.match(unclosed, /<li>列表<\/li>/)
+  assert.match(unclosed, /<pre><code data-lang="js">code<\/code><\/pre>/)
+  assert.doesNotMatch(unclosed, /dsn-math-block/)
+
+  // The bracket opener stays the bracket opener when nothing closes it.
+  const bracket = render('\\[\nx=1\n\n# 后面')
+  assert.match(bracket, /<h1>后面<\/h1>/)
+  assert.match(bracket, /\\\[/)
+  assert.doesNotMatch(bracket, /dsn-math-block/)
+
+  // Invalid TeX degrades to the KaTeX error span, never to a broken renderer.
+  const invalid = render('$\\frac{1$')
+  assert.match(invalid, /katex-error/)
+  assert.doesNotMatch(invalid, /class="katex"/)
+
+  // Over the source cap the formula becomes a code span instead of a stall.
+  const oversized = render('$' + 'x'.repeat(5000) + '$')
+  assert.match(oversized, /<code class="dsn-math-error">/)
+  assert.doesNotMatch(oversized, /class="katex"/)
+
+  // Control characters cannot break the placeholder tokens.
+  assert.equal(render('a\u0001b\u0002c'), '<p>abc</p>')
+})
+
+test('formulas and code never leak into a link target', async () => {
+  const { plugin } = await loadClient()
+  const render = plugin.__internals.renderMarkdown
+
+  const urlMath = render('[x](https://a/$b$)')
+  assert.match(urlMath, /<a href="https:\/\/a\/\$b\$"/)
+  assert.doesNotMatch(urlMath, /href="[^"]*class="katex/)
+
+  const urlCode = render('[x](https://a/`b`)')
+  assert.match(urlCode, /<a href="https:\/\/a\/`b`"/)
+
+  // A code span holding a link stays one code span, tokens and all.
+  const codeLink = render('`[a](https://x)`')
+  assert.match(codeLink, /<code>\[a\]\(https:\/\/x\)<\/code>/)
+  assert.doesNotMatch(codeLink, /[\u0003]/)
+})
+
+test('fileAddressForNote builds session file addresses for every path shape', async () => {
+  const { plugin } = await loadClient()
+  const address = plugin.__internals.fileAddressForNote
+
+  assert.equal(
+    address({ path: 'D:\\项目\\a b\\n#1.md', sessionId: 's-1' }),
+    'dsh-resource://file/session/s-1/D:/%E9%A1%B9%E7%9B%AE/a%20b/n%231.md',
+  )
+  assert.equal(
+    address({ path: '/tmp/中文/问?.md', sessionId: 's-1' }),
+    'dsh-resource://file/session/s-1//tmp/%E4%B8%AD%E6%96%87/%E9%97%AE%3F.md',
+  )
+  assert.equal(address({ path: './.dsh-notes/x.md', sessionId: 'a b' }), 'dsh-resource://file/session/a%20b/.dsh-notes/x.md')
+  assert.equal(address({ path: 'C:/x/y.md', sessionId: 's' }), 'dsh-resource://file/session/s/C:/x/y.md')
+
+  // Missing pieces produce no address rather than a broken one.
+  assert.equal(address({ path: '', sessionId: 's' }), null)
+  assert.equal(address({ sessionId: 's' }), null)
+  assert.equal(address({ path: 'x.md', sessionId: null }), null)
+
+  // The current chat stands in for a note without a source chat.
+  assert.equal(address({ path: 'x.md', sessionId: null }, 'now'), 'dsh-resource://file/session/now/x.md')
+  assert.equal(address({ path: 'x.md', sessionId: 'kept' }, 'now'), 'dsh-resource://file/session/kept/x.md')
+})
+
+test('openNativePreview reports what the Sidebar can do', async () => {
+  const { plugin } = await loadClient()
+  const open = plugin.__internals.openNativePreview
+  const opened = []
+  const wired = { get: (name) => (name === 'sidebarRight' ? { openResource: (address) => opened.push(address) } : undefined) }
+
+  assert.equal(open(wired, { path: 'x.md', sessionId: 's1' }), 'ok')
+  assert.deepEqual(opened, ['dsh-resource://file/session/s1/x.md'])
+  assert.equal(open({ get: () => undefined }, { path: 'x.md', sessionId: 's1' }), 'unsupported')
+  assert.equal(open(wired, { path: '', sessionId: 's1' }), 'no-address')
+
+  const broken = { get: () => ({ openResource: () => { throw new Error('unclaimed address') } }) }
+  const errors = []
+  const original = console.error
+  console.error = (...args) => errors.push(args.join(' '))
+  try {
+    assert.equal(open(broken, { path: 'x.md', sessionId: 's1' }), 'failed')
+  } finally {
+    console.error = original
+  }
+  assert.equal(errors.length, 1)
+  assert.match(errors[0], /native preview failed/)
+})
+
+test('domToMarkdown reads the TeX source back out of rendered formulas', async () => {
+  const { plugin } = await loadClient()
+  const annotation = (tex) => element('annotation', { encoding: 'application/x-tex' }, textNode(tex))
+  const formula = (className, tex) =>
+    element(
+      'span',
+      { class: className },
+      element(
+        'span',
+        { class: 'katex-mathml' },
+        element('math', {}, element('semantics', {}, element('mrow', {}, textNode('rendered')), annotation(tex))),
+      ),
+    )
+
+  const paragraph = element('p', {}, textNode('质能 '), formula('katex', 'E=mc^2'), textNode(' 结束'))
+  assert.equal(markdownOf(plugin, paragraph), '质能 $E=mc^2$ 结束')
+
+  // Display math keeps its TeX and re-renders from the captured Markdown.
+  const display = element('div', {}, formula('katex-display katex', '\\int_0^1 x'))
+  assert.equal(markdownOf(plugin, display), '$$\\int_0^1 x$$')
+  assert.match(plugin.__internals.renderMarkdown('$$\\int_0^1 x$$'), /katex-display/)
+})
+
+
+test('the inlined KaTeX sheet ships no font data', async () => {
+  const source = await readFile(join(here, '..', 'client.js'), 'utf8')
+  assert.match(source, /const KATEX_CSS = "/)
+  assert.doesNotMatch(source, /@font-face/)
+  assert.doesNotMatch(source, /data:font/)
+  const umdLines = source.split('\n').filter((line) => line.startsWith('!function(e,t){"object"==typeof exports'))
+  assert.equal(umdLines.length, 1)
+})
+
+
+test('renderMarkdown accepts both display spellings at line start', async () => {
+  const { plugin } = await loadClient()
+  const render = plugin.__internals.renderMarkdown
+
+  // A one-line display formula owns its line in either spelling.
+  assert.match(render('\\[x^2\\]'), /dsn-math-block/)
+  assert.match(render('$$x$$'), /dsn-math-block/)
+  // Text after the closing delimiter becomes the next paragraph.
+  const trailing = render('$$x$$ 后面')
+  assert.match(trailing, /dsn-math-block/)
+  assert.match(trailing, /<p>后面<\/p>/)
+  // A real block keeps its line structure, so aligned environments work.
+  assert.match(render('$$\n\\begin{aligned}a&=1\\\\b&=2\\end{aligned}\n$$'), /katex-display/)
+})
+
+test('an unclosed display opener never reaches inside a code fence', async () => {
+  const { plugin } = await loadClient()
+  const render = plugin.__internals.renderMarkdown
+
+  // The fence body holds a look-alike closer; it must not terminate the block
+  // that was left open above it.
+  const html = render('\\[\n未闭合\n```js\n\\]\n```\n# 标题')
+  assert.match(html, /<h1>标题<\/h1>/)
+  assert.match(html, /<pre><code data-lang="js">/)
+  assert.doesNotMatch(html, /dsn-math-block/)
+})

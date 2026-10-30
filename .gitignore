@@ -9,3 +9,6 @@ node_modules/
 *.log
 .DS_Store
 Thumbs.db
+
+# Review scratch: extracted packages, probes and audit evidence
+.review/

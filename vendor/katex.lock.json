@@ -1,0 +1,43 @@
+{
+  "name": "katex",
+  "version": "0.18.7",
+  "license": "MIT",
+  "source": {
+    "registry": "https://registry.npmjs.org",
+    "tarballUrl": "https://registry.npmjs.org/katex/-/katex-0.18.7.tgz",
+    "tarballFile": "katex-0.18.7.tgz"
+  },
+  "tarball": {
+    "bytes": 1498417,
+    "sha256": "9a80a3fba2367e99bf67b52bfff52e9534c8c7f198e4eaa12699e4f1df9a0bda"
+  },
+  "katexMinJs": {
+    "path": "package/dist/katex.min.js",
+    "bytes": 272715,
+    "sha256": "10a91b479cd927446ceb60409fb0d72b5d0d05eaf446c9e52fafd64058c84540"
+  },
+  "katexMinCss": {
+    "path": "package/dist/katex.min.css",
+    "bytes": 24788,
+    "sha256": "50d9c78e03da144a021001b7de679133355179bcb06fd11e9e309223056a03dd"
+  },
+  "cssWithoutFontFace": {
+    "fontFaceRules": 20,
+    "removedBytes": 5083,
+    "bytes": 19705,
+    "sha256": "ec65f1dcb3e741f9339281b63e45494b4779cff1d2db4a11e711574b90cac43f"
+  },
+  "licenseFile": {
+    "path": "package/LICENSE",
+    "bytes": 1107,
+    "sha256": "766ccc1f306c885aa45542a9846bbd0a505b27a0374f146778171c2254ce18e3"
+  },
+  "client": {
+    "file": "client.js",
+    "jsAnchor": "!function(e,t){\"object\"==typeof exports",
+    "cssAnchor": "const KATEX_CSS = \""
+  },
+  "notes": "Fonts are not vendored. client.js carries the KaTeX JS and the official CSS with every @font-face rule removed; the KaTeX font families are expected from the DSH host page.",
+  "generatedBy": "scripts/vendor-katex.mjs",
+  "generatedAt": "2026-10-30T17:26:04.026Z"
+}

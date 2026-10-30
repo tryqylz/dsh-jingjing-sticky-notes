@@ -96,6 +96,61 @@ trashedAt: 1761000009999
 
 `projectDirectory` 若写成绝对路径或包含 `..`，会回落到默认的 `.dsh-notes`。
 
+## 公式渲染
+
+正文里的标准 LaTeX 用 KaTeX 0.18.7 排版，版本与 DSH 宿主页面加载的一致。KaTeX 的 JS（官方 `dist/katex.min.js`）内联在 `client.js` 里；CSS 用同版官方 `katex.min.css` 去掉全部 `@font-face` 后的版本，字体不随插件分发，直接复用宿主页面已加载的同版 KaTeX 字体（20 个 `@font-face`，字体家族名不变）。宿主没有这些字体时，公式回退成衬线字形，仍然可见，也不会报错。脚本和样式都是静态内联，运行时零依赖、零网络请求。
+
+内联体积（2026-10-31 实测，`client.js`）：未压缩 143,322 → 450,752 字节（+307,430，约 +300 KiB）；`gzip -9` 30,507 → 113,886 字节（+83,379，约 +81 KiB）。其中内联 KaTeX JS 272,715 字节、去字体 CSS 19,705 字节；哈希与字节数记在 `vendor/katex.lock.json`。
+
+升级与校验：`node scripts/vendor-katex.mjs` 从 npm registry 重新取包、校验 sha256 并改写 `client.js` 的两处内联；`node scripts/vendor-katex.mjs --check` 不联网、不写盘，只比对 `client.js` 内的 JS/CSS 与 `vendor/katex.lock.json` 是否一致。升级 KaTeX 版本时，先改 `scripts/vendor-katex.mjs` 顶部的 `PACKAGE` 指纹常量（版本、字节数、sha256），再跑默认模式：它会重新校验、改写 `client.js` 并生成新的 lock；只改 lock 不改脚本会被 `--check` 拒绝。`vendor/katex.lock.json` 随 npm 包分发，安装后也能核对内联资产。
+
+### 渲染管线
+
+1. **围栏代码块优先**：以三个反引号或 `~~~` 开头的围栏代码块整块按原文转义输出，块内的 `$` 不参与公式识别；
+2. **块级结构逐行识别**：标题、分隔线、块级公式、表格、引用、列表、段落依次判断；块级公式要求起始符 `$$` / `\[` 在行首，闭合符可以在同一行行尾或后面的行，找不到闭合符就按普通段落处理，不会吞掉后面的标题、列表或代码块；
+3. **行内处理**：链接目标（`](url)`）和行内代码先提取成占位 token，再识别 `$…$`、`\(…\)`，以及文字中间同一行的 `$$…$$`（按 display 排版）；这样公式不会进入 `href`，链接地址里的 `$` 也不会被当成公式；
+4. **占位与转义**：公式原文先换成占位 token，再做 HTML 转义，最后回填 KaTeX 生成的 HTML。这样 TeX 里的 `&`、`<` 不会被转义破坏，KaTeX 的 HTML 也不会混进链接地址；占位符最后才还原，顺序是链接 → 行内代码 → 公式。
+
+### 识别规则
+
+| 写法 | 规则 |
+|---|---|
+| `$…$` | 开 `$` 后不能是空白；必须在本行内闭合；闭 `$` 前的字符不能是空白，闭 `$` 后不能紧跟字母、数字或 `_` |
+| `\(…\)` | 一对反斜杠括号，中间内容交给 KaTeX |
+| `$$…$$` | 行首为 `$$` 时按块级收集，闭合符可在同一行行尾或后面的行，闭合后的剩余文字按段落渲染；文字中间的 `$$…$$` 也按 display 排版；块内连续空行会被压成一个换行 |
+| `\[…\]` | 同上，行首是 `\[` |
+| `\$` | 反斜杠转义，输出字面量 `$` |
+
+因此 `$5-$10`（闭 `$` 后是数字）、`$HOME/$PATH`（闭 `$` 后是字母）、`$a=$b` 都不会被当成公式；`$x$，` 这种后面是标点或中文的写法会正常排版。非法 TeX 交给 KaTeX 以红色原文显示（`throwOnError: false`，内容和复制能力都保留）；KaTeX 未加载、单条公式超过 4096 字符或渲染意外抛错时，该处按代码样式显示（`<code class="dsn-math-error">`），整篇笔记继续渲染。KaTeX 以 `trust: false` 运行，`\href` / `\html` 这类命令不会生效。
+
+### 选区收藏
+
+从对话里「存为便签」重建 Markdown 时，渲染后的公式会读回 `<annotation encoding="application/x-tex">` 里的 TeX 原文：块级还原成 `$$…$$`，行内还原成 `$…$`，不会把 KaTeX 的 HTML 结构当成正文复制进去。
+
+## 原生预览
+
+详情页操作条和浮窗工具栏都有「原生预览」按钮：把这条便签对应的 `.md` 文件交给 DSH 右侧栏的原生文档预览。按钮提示里写明 dsh-ui 围栏会显示为代码块。渲染完全由宿主负责（公式、图片、GFM 表格、代码高亮、YAML frontmatter 字段），插件不参与；打开后的预览是只读的，插回输入框、浮窗对照、收藏等操作仍留在便签面板里。
+
+地址按宿主 `sessionFileAddress` 的规则手写（不引入 Harness 客户端包）：
+
+```text
+dsh-resource://file/session/<sessionId>/<path>
+```
+
+- `sessionId` 和 `path` 的每一段都做百分号编码，`:` 保持字面量；
+- 路径里的 `\` 归一为 `/`，开头的 `./` 去掉；
+- 相对路径按工作区根解析，绝对路径原样使用；
+- 没有文件路径（`note.path`）或宿主不提供 `openResource` 时按钮不显示；来源会话（`note.sessionId`）缺失时回退到当前会话 ID；
+- 工作区便签和全局便签都提供按钮。全局便签的文件在工作区之外；宿主文件读取不做工作区包含检查（目录列举和监听才会检查），能否打开仍取决于宿主。
+
+点击时调用 `ctx.get('sidebarRight')?.openResource(address)`，不传 `kind`：宿主按注册表的 pattern / `canOpen` 认领地址，`.md` 落到文本预览（`kind: 'text'`，`fallback` 档），由宿主的 Markdown 渲染器渲染。`openResource` 对无人认领的地址会抛错，调用处有 try/catch：失败时插件给「打开原生预览失败」提示，不影响其它界面；打开后宿主的读取错误由预览面板自己报告。
+
+限制：
+
+- dsh-ui / GenUI 围栏在原生预览里是普通代码块，不会被渲染；本插件也只做 KaTeX；
+- 预览只读，便签的编辑和插回操作仍在便签面板；
+- 宿主不提供 `sidebarRight.openResource` 时按钮不显示。
+
 ## 开发
 
 源码仓库：<https://github.com/tryqylz/dsh-jingjing-sticky-notes>
@@ -110,12 +165,15 @@ dsh plugin --profile desktop add link:D:/path/to/dsh-jingjing-sticky-notes
 | 文件 | 作用 |
 |---|---|
 | `index.js` | Host 半：便签服务（13 个 Typert Remote 接口）、项目目录解析、会话日志抓取、回收站与归档清理 |
-| `client.js` | Client 半：右侧栏便签页（工作区分组 / 回收站）、便签浮窗标签页、收藏入口、Markdown 渲染与选区重建、插回输入框、样式与文案 |
+| `client.js` | Client 半：右侧栏便签页（工作区分组 / 回收站）、便签浮窗标签页、收藏入口、Markdown 渲染（含 KaTeX 公式）与选区重建、原生预览入口、插回输入框、样式与文案 |
+| `scripts/vendor-katex.mjs` | KaTeX 内联脚本：默认从 npm registry 取 `katex@0.18.7`、校验 sha256 后改写 `client.js` 的两处内联；`--check` 只做校验、不联网不写盘 |
+| `vendor/katex.lock.json` | KaTeX 版本、tarball / JS / CSS 的 sha256 与字节数，供升级与审计比对 |
 | `lib/store.js` | Markdown 便签存储：frontmatter 解析/序列化、排序、目录与回收站读写 |
 | `lib/schemas.js` | 手写的零依赖请求校验（不引入 zod，避免拖垮 Host 启动） |
 | `lib/typert.host.js` | Host 侧 Typert 接口清单 |
 | `cordis.patch.yml` | bundle 声明：插件行与默认配置 |
 | `locale/*.json` | 插件元数据的中英文标题 / 描述 |
+| `THIRD_PARTY_NOTICES.md` | 第三方声明：KaTeX 0.18.7（MIT）；字体由 DSH 宿主提供，未随本插件分发 |
 | `test/*.mjs` | 单元测试、Host/Client 契约测试与客户端冒烟测试 |
 
 - **Host 半**（`index.js`、`lib/*.js`、`cordis.patch.yml`、`package.json`）改动后需要**完全重启客户端**；
@@ -127,7 +185,9 @@ dsh plugin --profile desktop add link:D:/path/to/dsh-jingjing-sticky-notes
 
 - 面向 DeepSeek Harness 0.2.x（桌面端 / Web 端，开发环境 `0.2.1-rc.2`）；
 - Host 侧只使用 Node 内置模块与宿主提供的 peer 依赖（`@deepseek-ai/cordis`、`dsh-session`、`dsh-typert-protocol`）；
-- Client 侧只依赖宿主注入的 `react`，不额外打包。
+- Client 侧只依赖宿主注入的 `react`，不额外打包；KaTeX 的 JS 与去字体 CSS 内联在 `client.js` 里，公式排版不联网；
+- 公式字体来自宿主页面，宿主没有加载 KaTeX 字体时回退成衬线字形，仍然可见；
+- 原生预览依赖宿主的 `sidebarRight.openResource` 与文本预览注册，旧宿主不提供时按钮隐藏。
 
 ## 已知边界
 
@@ -145,4 +205,9 @@ dsh plugin --profile desktop add link:D:/path/to/dsh-jingjing-sticky-notes
 - 会话日志读取依赖宿主的 `sessionPersistence`；极新的、尚未落盘的会话可能暂时读不到回复原文，先发一条消息再收藏即可；
 - 「收藏整段对话」把用户与助手的可见文字拼成一篇，跳过思考、工具调用与工具输出；
 - 「存为便签」的 Markdown 是从渲染后的 DOM **重建**的：标题、列表、代码块、表格等结构会保留，但原文的标记写法（`*` 与 `_`、引用式链接、脚注、原始 HTML）会被归一化或退化；选区首尾的半块会补上所在标题 / 列表 / 引用 / 代码块的标记。要精确原文请用回复下方的收藏按钮；
-- 便签内容本身不会随界面语言翻译——已存下的文件保持原样。
+- 便签内容本身不会随界面语言翻译——已存下的文件保持原样；
+- 只渲染 KaTeX 公式；dsh-ui / GenUI 围栏不渲染，在便签面板和原生预览里都是普通代码块；
+- 非法 TeX 以红色原文显示，内容保留；单条公式超过 4096 字符、KaTeX 未加载或渲染意外抛错时，该处按代码样式显示，整篇笔记照常渲染；
+- 宿主页面没有加载 KaTeX 字体时，公式回退成衬线字形；
+- 原生预览是只读的宿主视图；插回输入框、浮窗对照、收藏等操作仍在便签面板；
+- 全局便签的文件在工作区之外，能否打开取决于宿主的读取权限；宿主读不到时由预览面板自己报错，插件提示打开失败。
