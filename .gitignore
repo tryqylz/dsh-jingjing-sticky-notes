@@ -12,3 +12,6 @@ Thumbs.db
 
 # Review scratch: extracted packages, probes and audit evidence
 .review/
+
+# Local helper: entry file prepared for the awesome-dsh-plugin PR
+submission/
