@@ -12,7 +12,7 @@
   <a href="https://www.npmjs.com/package/dsh-jingjing-sticky-notes"><img src="https://img.shields.io/npm/v/dsh-jingjing-sticky-notes.svg" alt="npm version"></a>
   <a href="https://github.com/tryqylz/dsh-jingjing-sticky-notes"><img src="https://img.shields.io/github/stars/tryqylz/dsh-jingjing-sticky-notes?style=social" alt="GitHub stars"></a>
   <a href="https://github.com/tryqylz/dsh-jingjing-sticky-notes/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License"></a>
-  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DSH-0.2.x-4D6BFE.svg" alt="DeepSeek Harness 0.2.x"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.x-4D6BFE.svg" alt="DeepSeek Harness 0.2.x / 0.3.x"></a>
 </p>
 
 <p align="center">
@@ -35,7 +35,7 @@
 
 ## 安装
 
-要求 DeepSeek Harness 0.2.x（桌面端 / Web 端，开发环境 `0.2.1-rc.2`），无额外运行时依赖。
+要求 DeepSeek Harness `>=0.2.1-rc.2 <0.4.0`（桌面端 / Web 端）：0.2.x 与 0.3.x 均支持，当前验证环境 `0.3.0-rc.3`，无额外运行时依赖。
 
 KaTeX 0.18.7 的 JS 与去字体版官方 CSS 已内联进 `client.js`：公式排版不联网、不访问 CDN。字体复用 DSH 页面已加载的同版 KaTeX 字体，宿主没有时回退到衬线字形，公式仍然可见。
 
