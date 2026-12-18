@@ -12,7 +12,7 @@
   <a href="https://www.npmjs.com/package/dsh-jingjing-sticky-notes"><img src="https://img.shields.io/npm/v/dsh-jingjing-sticky-notes.svg" alt="npm version"></a>
   <a href="https://github.com/tryqylz/dsh-jingjing-sticky-notes"><img src="https://img.shields.io/github/stars/tryqylz/dsh-jingjing-sticky-notes?style=social" alt="GitHub stars"></a>
   <a href="https://github.com/tryqylz/dsh-jingjing-sticky-notes/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License"></a>
-  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DSH-0.2.x-4D6BFE.svg" alt="DeepSeek Harness 0.2.x"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.x-4D6BFE.svg" alt="DeepSeek Harness 0.2.x / 0.3.x"></a>
 </p>
 
 <p align="center">
@@ -39,7 +39,8 @@ again, this panel is your scratch pad.
 
 ## Installation
 
-Requires DeepSeek Harness 0.2.x (desktop and Web; developed against `0.2.1-rc.2`). No extra runtime dependencies.
+Requires DeepSeek Harness `>=0.2.1-rc.2 <0.4.0` (desktop and Web): both 0.2.x and 0.3.x are
+supported, and the current verification environment is `0.3.0-rc.3`. No extra runtime dependencies.
 
 The JavaScript of KaTeX 0.18.7 and a font-free copy of its official CSS are inlined into `client.js`: math
 typesetting makes no network request and uses no CDN. Fonts are reused from the same-version KaTeX

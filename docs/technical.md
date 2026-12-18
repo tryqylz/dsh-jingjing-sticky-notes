@@ -183,7 +183,8 @@ dsh plugin --profile desktop add link:D:/path/to/dsh-jingjing-sticky-notes
 
 ## 兼容性
 
-- 面向 DeepSeek Harness 0.2.x（桌面端 / Web 端，开发环境 `0.2.1-rc.2`）；
+- 面向 DeepSeek Harness `>=0.2.1-rc.2 <0.4.0`（桌面端 / Web 端），0.2.x 与 0.3.x 均支持，当前验证环境 `0.3.0-rc.3`；
+- DSH 0.3 移除了 `@deepseek-ai/dsh-session/surface` 子路径导出，Host 从 `@deepseek-ai/dsh-session` 包根入口导入 `deriveEventMessage` 与 `isAppendSurfaceEvent`；
 - Host 侧只使用 Node 内置模块与宿主提供的 peer 依赖（`@deepseek-ai/cordis`、`dsh-session`、`dsh-typert-protocol`）；
 - Client 侧只依赖宿主注入的 `react`，不额外打包；KaTeX 的 JS 与去字体 CSS 内联在 `client.js` 里，公式排版不联网；
 - 公式字体来自宿主页面，宿主没有加载 KaTeX 字体时回退成衬线字形，仍然可见；

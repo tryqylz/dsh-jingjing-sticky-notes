@@ -6,7 +6,9 @@
 // capture text straight from the durable Session log so the client never has
 // to scrape the DOM. It never creates or resumes an Agent.
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
-import { deriveEventMessage, isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/surface'
+// DSH 0.3 removed the `@deepseek-ai/dsh-session/surface` subpath export. These
+// helpers are on the package root since 0.2.0-rc.2, so both versions work.
+import { deriveEventMessage, isAppendSurfaceEvent } from '@deepseek-ai/dsh-session'
 import {
   clampTitle,
   compareNotes,

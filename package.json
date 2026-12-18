@@ -1,6 +1,6 @@
 {
   "name": "dsh-jingjing-sticky-notes",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "把对话中的回复、选区或整段对话收藏为本地 Markdown 便签，并在右侧栏随时查看、对比与插回输入框。",
   "license": "MIT",
   "author": "tryqylz",
@@ -13,7 +13,7 @@
     "url": "https://github.com/tryqylz/dsh-jingjing-sticky-notes/issues"
   },
   "engines": {
-    "dsh": ">=0.2.1-rc.2 <0.2.2-0 || >=0.2.2-0 <0.3.0"
+    "dsh": ">=0.2.1-rc.2 <0.2.2-0 || >=0.2.2-0 <0.3.0-0 || >=0.3.0-rc.3 <0.4.0-0"
   },
   "type": "module",
   "main": "index.js",
@@ -52,9 +52,9 @@
     "sidebar"
   ],
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.0.5",
-    "@deepseek-ai/dsh-session": ">=0.2.1-rc.2 <0.2.2-0 || >=0.2.2-0 <0.3.0",
-    "@deepseek-ai/dsh-typert-protocol": ">=0.2.1-rc.2 <0.2.2-0 || >=0.2.2-0 <0.3.0"
+    "@deepseek-ai/cordis": "^4.0.5",
+    "@deepseek-ai/dsh-session": ">=0.2.1-rc.2 <0.2.2-0 || >=0.2.2-0 <0.3.0-0 || >=0.3.0-rc.3 <0.4.0-0",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.2.1-rc.2 <0.2.2-0 || >=0.2.2-0 <0.3.0-0 || >=0.3.0-rc.3 <0.4.0-0"
   },
   "dsh": {
     "bundle": {
