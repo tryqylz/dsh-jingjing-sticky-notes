@@ -97,10 +97,11 @@ See [technical details](https://github.com/tryqylz/dsh-jingjing-sticky-notes/blo
 ### Capturing
 - **Capture a reply**: the note icon under every assistant reply. The Host reads the original text
   from the session log instead of scraping the DOM, so Markdown is preserved exactly;
-- **Capture a selection**: select text in the conversation, then click "Pin note" in the floating
-  button. Inside the chat transcript the fragment is rebuilt as Markdown from the rendered DOM
-  (headings, lists, task checkboxes, code fences, tables, quotes, links and inline formatting);
-  for the exact source capture a whole reply instead;
+- **Capture a selection**: select text in the conversation and click "Pin note" beside the native
+  Quote action in DSH's selection pill. Inside the chat transcript the fragment is rebuilt as
+  Markdown from the rendered DOM (headings, lists, task checkboxes, code fences, tables, quotes,
+  links and inline formatting); for the exact source capture a whole reply instead. Regions without
+  the native quote pill, such as sidebar file previews, keep their own floating capture button;
 - **Capture the whole chat**: one click in the notes toolbar folds the visible user/assistant text
   into a single excerpt note.
 
@@ -191,8 +192,8 @@ See [technical details](https://github.com/tryqylz/dsh-jingjing-sticky-notes/blo
 
 1. Open the notes panel: click the note icon next to the chat title, or the "Sticky Notes" tab in the
    right sidebar;
-2. Capture content: the reply icon / the floating button after selecting text / "Save whole chat" in
-   the toolbar;
+2. Capture content: the reply icon / "Pin note" in the native selection pill in chat / the floating
+   button in file previews and other regions / "Save whole chat" in the toolbar;
 3. Act directly in the list, or open a card to read the full Markdown; the workspace view groups
    notes by source chat, and archived chats carry an "Archived" chip;
 4. Insert it back with "Insert whole note", "Insert selection", or "Insert as file";

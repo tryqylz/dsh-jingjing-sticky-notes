@@ -196,6 +196,11 @@ window.__ModuleLoader__.load({
 .dsn-floating button{appearance:none;border:none;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:3px 6px;border-radius:6px;white-space:nowrap}
 .dsn-floating button:hover{background:var(--dsw-alias-bg-layer-2)}
 .dsn-floating-note{color:var(--dsw-alias-label-secondary);font-size:11px;padding:0 4px}
+.dsn-native-capture{appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap;cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:5px 10px}
+.dsn-native-capture:hover{background:var(--dsw-alias-button-floating-hover)}
+.dsn-native-capture:focus-visible{background:var(--dsw-alias-button-floating-hover);outline:none}
+.dsn-native-capture:disabled{opacity:.55;cursor:default}
+.dsn-native-capture-error{font:var(--dsw-font-xs-13);color:var(--dsw-alias-state-error-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px;padding:0 4px 0 2px}
 .dsn-action:focus-visible,.dsn-open:focus-visible,.dsn-floating button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}
 /* Workspace grouping: one group per source Session, archived groups last. */
 .dsn-group{margin:0 0 4px}
@@ -1366,6 +1371,80 @@ window.__ModuleLoader__.load({
         console.error('[sticky-notes] selection markdown failed:', error)
         return ''
       }
+    }
+
+    /**
+     * Whether OUR action is mounted inside DSH's live native selection pill.
+     * Merely knowing that the slot exists is not enough: DSH deliberately
+     * opens the pill only for an admitted selection (not while streaming,
+     * across messages, in unsupported subagent sessions, etc.).
+     */
+    function hasMountedNativeCapture(documentLike) {
+      try {
+        return documentLike?.querySelector?.('[data-selection-action-bar] [data-dsn-native-capture]') != null
+      } catch {
+        return false
+      }
+    }
+
+    /**
+     * Whether the independent floating capture button must yield to DSH's
+     * native selection pill. Only chat flow has the native text-interaction
+     * surface, and only while our native action is actually mounted for the
+     * current admitted selection; sidebars, dialogs, file previews and chat
+     * states without a native pill keep the floating fallback.
+     */
+    function yieldToNativeSelection(element, nativeActionMounted) {
+      if (nativeActionMounted !== true || element === null || element === undefined) return false
+      return typeof element.closest === 'function' && element.closest('[data-chat-flow]') !== null
+    }
+
+    /** Compare two DOM Ranges without retaining either live selection. */
+    function sameSelectionRange(left, right) {
+      if (left === right) return true
+      if (left === null || left === undefined || right === null || right === undefined) return false
+      return left.startContainer === right.startContainer
+        && left.startOffset === right.startOffset
+        && left.endContainer === right.endContainer
+        && left.endOffset === right.endOffset
+    }
+
+    /** Read the host's validated selection text without throwing during render. */
+    function readNativeSelectionText(readText) {
+      try {
+        const text = typeof readText === 'function' ? readText() : ''
+        return typeof text === 'string' ? text : ''
+      } catch {
+        return ''
+      }
+    }
+
+    /** Current live browser selection Range, or null when unavailable. */
+    function currentSelectionRange() {
+      try {
+        const selection = window.getSelection()
+        return selection !== null && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
+      } catch {
+        return null
+      }
+    }
+
+    const SELECTION_NODE_IDS = new WeakMap()
+    let nextSelectionNodeId = 1
+
+    /** Stable identity for a selection even when its visible text repeats elsewhere. */
+    function selectionRangeSignature(range) {
+      if (range === null || range === undefined) return ''
+      const nodeId = (node) => {
+        if (node === null || (typeof node !== 'object' && typeof node !== 'function')) return 0
+        let id = SELECTION_NODE_IDS.get(node)
+        if (id === undefined) {
+          id = nextSelectionNodeId++
+          SELECTION_NODE_IDS.set(node, id)
+        }
+        return id
+      }
+      return `${String(nodeId(range.startContainer))}:${String(range.startOffset)}:${String(nodeId(range.endContainer))}:${String(range.endOffset)}`
     }
 
     /** First meaningful line of a selection, for the note title. */
@@ -3277,12 +3356,135 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Secondary action rendered by DSH inside the native selection pill.
+     * The official slot supplies the validated selection reader and dismissal
+     * callbacks, so this button never positions or manages its own overlay.
+     */
+    function SelectionActionCapture({ ctx, store, sessionId, readText, clearSelection, dismiss, t }) {
+      const [saving, setSaving] = useState(false)
+      const [error, setError] = useState(null)
+      const mountedRef = useRef(true)
+      const runRef = useRef(0)
+      const selectionText = readNativeSelectionText(readText)
+      const selectionKey = `${selectionText}\u0000${selectionRangeSignature(currentSelectionRange())}`
+
+      useEffect(() => {
+        mountedRef.current = true
+        return () => {
+          mountedRef.current = false
+          runRef.current += 1
+        }
+      }, [])
+
+      // A new admitted selection starts with a fresh idle action even if the
+      // host keeps this slot component mounted across programmatic changes.
+      useEffect(() => {
+        runRef.current += 1
+        setSaving(false)
+        setError(null)
+      }, [selectionKey])
+
+      const capture = async () => {
+        if (saving) return
+        const text = readNativeSelectionText(readText)
+        if (text.trim().length === 0) return
+        const activeSessionId = sessionId || currentSessionId(ctx)
+        if (!activeSessionId) {
+          setError(t('capture.needSession'))
+          return
+        }
+        let body = text
+        let capturedRange = null
+        try {
+          const range = currentSelectionRange()
+          if (range !== null) {
+            capturedRange = typeof range.cloneRange === 'function' ? range.cloneRange() : range
+            const markdown = selectionToMarkdown(range).trim()
+            if (markdown.length > 0) body = markdown
+          }
+        } catch (markdownError) {
+          console.error('[sticky-notes] native selection markdown failed:', markdownError)
+        }
+        const runId = ++runRef.current
+        setSaving(true)
+        setError(null)
+        let result
+        try {
+          result = await store.create({
+            title: titleOfText(text, t('default.title')),
+            body,
+            scope: 'session',
+            sessionId: activeSessionId,
+          })
+        } catch (createError) {
+          result = {
+            ok: false,
+            error: { code: 'transport', message: createError instanceof Error ? createError.message : String(createError) },
+          }
+        }
+        // The pill can unmount or be reused for a different selection while
+        // the Host request is in flight. Never clear or report an error into
+        // that newer selection.
+        if (!mountedRef.current || runRef.current !== runId) return
+        let liveText = ''
+        try {
+          liveText = typeof readText === 'function' ? readText() ?? '' : ''
+        } catch {
+          liveText = ''
+        }
+        const liveRange = currentSelectionRange()
+        const sameSelection = liveText === text && sameSelectionRange(liveRange, capturedRange)
+        setSaving(false)
+        if (sameSelection && result?.ok === true) {
+          setError(null)
+          try { clearSelection?.() } catch (clearError) {
+            console.error('[sticky-notes] native selection clear failed:', clearError)
+          }
+          try { dismiss?.() } catch (dismissError) {
+            console.error('[sticky-notes] native selection dismiss failed:', dismissError)
+          }
+          return
+        }
+        if (!sameSelection) {
+          setError(null)
+          return
+        }
+        setError(failureText(result, t))
+      }
+
+      const label = saving ? t('status.saving') : t('capture.selection')
+      const button = h(
+        'button',
+        {
+          type: 'button',
+          className: 'dsn-native-capture',
+          title: label,
+          'aria-label': label,
+          'aria-busy': saving || undefined,
+          'data-dsn-native-capture': '',
+          disabled: saving,
+          onPointerDown: (event) => { event.preventDefault() },
+          onClick: () => { void capture() },
+        },
+        h(IconNote, { size: 14 }),
+        label,
+      )
+      if (error === null) return button
+      return h(
+        React.Fragment,
+        null,
+        h('span', { className: 'dsn-native-capture-error', role: 'alert', title: error }, error),
+        button,
+      )
+    }
+
+    /**
      * Floating capture button shown next to a text selection in the page.
      * The selected text is captured on selectionchange and reused on click, so
      * pressing the button cannot lose it to a focus change. Selections inside
      * the chat transcript are rebuilt as Markdown from the rendered DOM.
      */
-    function SelectionCapture({ ctx, store, t }) {
+    function SelectionCapture({ ctx, store, t, nativeMenuAvailable }) {
       const [anchor, setAnchor] = useState(null)
       const [payload, setPayload] = useState(null)
       const [toast, setToast] = useState(null)
@@ -3290,6 +3492,8 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         let timer = null
+        let pointerSelecting = false
+        let keyboardSelecting = false
         const evaluate = () => {
           const selection = window.getSelection()
           const raw = selection?.rangeCount ? selection.toString() : ''
@@ -3300,6 +3504,10 @@ window.__ModuleLoader__.load({
           const node = selection.anchorNode
           const element = node === null ? null : node.nodeType === 1 ? node : node.parentElement
           if (element === null || rootRef.current?.contains(element)) return
+          if (yieldToNativeSelection(element, nativeMenuAvailable?.() === true)) {
+            setAnchor(null)
+            return
+          }
           if (element.closest('input, textarea, [contenteditable="true"], [data-dsn-ignore-capture]')) {
             setAnchor(null)
             return
@@ -3332,16 +3540,87 @@ window.__ModuleLoader__.load({
         }
         const schedule = () => {
           if (timer !== null) clearTimeout(timer)
+          timer = null
+          // DSH opens its native quote surface on pointerup / Shift keyup.
+          // Showing our fallback while that gesture is still selecting would
+          // flash a second button before the native pill takes over.
+          if (pointerSelecting || keyboardSelecting) return
           timer = setTimeout(evaluate, 140)
         }
+        let observer = null
+        let nativeMounted = hasMountedNativeCapture(document)
+        const observeRoot = document.body ?? document.documentElement
+        if (typeof MutationObserver === 'function' && observeRoot !== null && observeRoot !== undefined) {
+          observer = new MutationObserver(() => {
+            const next = hasMountedNativeCapture(document)
+            if (next === nativeMounted) return
+            nativeMounted = next
+            if (next) {
+              if (timer !== null) {
+                clearTimeout(timer)
+                timer = null
+              }
+              evaluate()
+            } else {
+              schedule()
+            }
+          })
+          observer.observe(observeRoot, { childList: true, subtree: true })
+        }
+        const onPointerDown = (event) => {
+          if (event.button !== 0 || rootRef.current?.contains(event.target)) return
+          pointerSelecting = true
+          if (timer !== null) {
+            clearTimeout(timer)
+            timer = null
+          }
+          setAnchor(null)
+        }
+        const onPointerEnd = () => {
+          if (!pointerSelecting) return
+          pointerSelecting = false
+          schedule()
+        }
+        const onKeyDown = (event) => {
+          if (event.key !== 'Shift' || keyboardSelecting) return
+          keyboardSelecting = true
+          if (timer !== null) {
+            clearTimeout(timer)
+            timer = null
+          }
+          setAnchor(null)
+        }
+        const onKeyUp = (event) => {
+          if (event.key !== 'Shift' || !keyboardSelecting) return
+          keyboardSelecting = false
+          schedule()
+        }
+        const onWindowBlur = () => {
+          pointerSelecting = false
+          keyboardSelecting = false
+          schedule()
+        }
         document.addEventListener('selectionchange', schedule)
+        document.addEventListener('pointerdown', onPointerDown, true)
+        document.addEventListener('pointerup', onPointerEnd, true)
+        document.addEventListener('pointercancel', onPointerEnd, true)
+        document.addEventListener('keydown', onKeyDown, true)
+        document.addEventListener('keyup', onKeyUp, true)
         window.addEventListener('scroll', schedule, true)
         window.addEventListener('resize', schedule)
+        window.addEventListener('blur', onWindowBlur)
         return () => {
           if (timer !== null) clearTimeout(timer)
           document.removeEventListener('selectionchange', schedule)
+          document.removeEventListener('pointerdown', onPointerDown, true)
+          document.removeEventListener('pointerup', onPointerEnd, true)
+          document.removeEventListener('pointercancel', onPointerEnd, true)
+          document.removeEventListener('keydown', onKeyDown, true)
+          document.removeEventListener('keyup', onKeyUp, true)
           window.removeEventListener('scroll', schedule, true)
           window.removeEventListener('resize', schedule)
+          window.removeEventListener('blur', onWindowBlur)
+          observer?.disconnect()
         }
       }, [])
 
@@ -3436,7 +3715,6 @@ window.__ModuleLoader__.load({
             console.error(`[sticky-notes] ${label} failed:`, error)
           }
         }
-
         let remote
         try {
           await ctx.remote.$mount(TYPERT_REMOTE)
@@ -3522,6 +3800,15 @@ window.__ModuleLoader__.load({
           ),
         )
 
+        seat('sticky-notes: native selection action', () =>
+          ctx.slots.inject('conversation.chat.selection-actions', () =>
+            ctx.slots.register(
+              { name: 'conversation.chat.selection-actions', id: 'sticky-notes-capture-selection', order: 25, locale: NS },
+              (props) => h(SelectionActionCapture, { ...props, ctx, store }),
+            ),
+          ),
+        )
+
         seat('sticky-notes: header shortcut', () =>
           ctx.slots.inject('conversation.session.header.utilities', () =>
             ctx.slots.register(
@@ -3535,7 +3822,12 @@ window.__ModuleLoader__.load({
           ctx.slots.inject('shell.overlay', () =>
             ctx.slots.register(
               { name: 'shell.overlay', id: 'sticky-notes-selection', order: 45, locale: NS },
-              (props) => h(SelectionCapture, { ...props, ctx, store }),
+              (props) => h(SelectionCapture, {
+                ...props,
+                ctx,
+                store,
+                nativeMenuAvailable: () => hasMountedNativeCapture(document),
+              }),
             ),
           ),
         )
@@ -3552,6 +3844,8 @@ window.__ModuleLoader__.load({
       __internals: {
         renderMarkdown,
         selectionToMarkdown,
+        yieldToNativeSelection,
+        hasMountedNativeCapture,
         domToMarkdown,
         titleOfText,
         insertIntoComposer,
