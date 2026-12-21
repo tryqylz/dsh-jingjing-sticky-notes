@@ -134,6 +134,7 @@ test('client contribution exposes its seats and debug internals', async () => {
   assert.equal(typeof plugin.__internals.renderMarkdown, 'function')
   assert.equal(typeof plugin.__internals.selectionToMarkdown, 'function')
   assert.equal(typeof plugin.__internals.yieldToNativeSelection, 'function')
+  assert.equal(typeof plugin.__internals.isDismissedByNative, 'function')
   assert.equal(typeof plugin.__internals.hasMountedNativeCapture, 'function')
   assert.equal(typeof plugin.__internals.domToMarkdown, 'function')
   assert.equal(typeof plugin.__internals.titleOfText, 'function')
@@ -365,6 +366,7 @@ async function mountNativeAction(create = async () => ({ ok: true, value: { ok: 
   }
   return {
     hooks,
+    plugin,
     browser,
     nodeA,
     nodeB,
@@ -372,6 +374,7 @@ async function mountNativeAction(create = async () => ({ ok: true, value: { ok: 
     remoteCalls,
     cleared,
     dismissed,
+    nativeState: () => action.component(props).props.nativeSelectionState,
     render() {
       let tree = null
       // A second pass reflects state updates performed by effects (for example
@@ -404,6 +407,24 @@ test('native selection action saves a note and clears the selection it captured'
   })
   assert.equal(harness.cleared.length, 1)
   assert.equal(harness.dismissed.length, 1)
+})
+
+test('native selection action tombstones its served Range when dismissed', async () => {
+  const harness = await mountNativeAction()
+  harness.render()
+  const state = harness.nativeState()
+  const served = state.activeRange
+  assert.equal(typeof served, 'string')
+  assert.notEqual(served, '')
+  assert.equal(state.dismissedRange, '')
+  assert.equal(harness.plugin.__internals.isDismissedByNative(state, harness.makeRange(harness.nodeA, 5)), false)
+
+  harness.hooks.unmount()
+  assert.equal(state.activeRange, '')
+  assert.equal(state.dismissedRange, served)
+  assert.equal(harness.plugin.__internals.isDismissedByNative(state, harness.makeRange(harness.nodeA, 5)), true)
+  // The same text at another Range is a new selection and may use fallback again.
+  assert.equal(harness.plugin.__internals.isDismissedByNative(state, harness.makeRange(harness.nodeB, 5)), false)
 })
 
 test('native selection action reports failure inline and clears it for a new selection', async () => {

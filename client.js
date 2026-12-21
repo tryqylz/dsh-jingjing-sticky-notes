@@ -1399,6 +1399,12 @@ window.__ModuleLoader__.load({
       return typeof element.closest === 'function' && element.closest('[data-chat-flow]') !== null
     }
 
+    /** Whether the native pill already served (then dismissed) this exact Range. */
+    function isDismissedByNative(nativeSelectionState, range) {
+      const dismissed = nativeSelectionState?.dismissedRange
+      return typeof dismissed === 'string' && dismissed.length > 0 && dismissed === selectionRangeSignature(range)
+    }
+
     /** Compare two DOM Ranges without retaining either live selection. */
     function sameSelectionRange(left, right) {
       if (left === right) return true
@@ -3360,13 +3366,14 @@ window.__ModuleLoader__.load({
      * The official slot supplies the validated selection reader and dismissal
      * callbacks, so this button never positions or manages its own overlay.
      */
-    function SelectionActionCapture({ ctx, store, sessionId, readText, clearSelection, dismiss, t }) {
+    function SelectionActionCapture({ ctx, store, sessionId, readText, clearSelection, dismiss, t, nativeSelectionState }) {
       const [saving, setSaving] = useState(false)
       const [error, setError] = useState(null)
       const mountedRef = useRef(true)
       const runRef = useRef(0)
       const selectionText = readNativeSelectionText(readText)
-      const selectionKey = `${selectionText}\u0000${selectionRangeSignature(currentSelectionRange())}`
+      const selectionRangeKey = selectionRangeSignature(currentSelectionRange())
+      const selectionKey = `${selectionText}\u0000${selectionRangeKey}`
 
       useEffect(() => {
         mountedRef.current = true
@@ -3383,6 +3390,21 @@ window.__ModuleLoader__.load({
         setSaving(false)
         setError(null)
       }, [selectionKey])
+
+      // Remember which selection this native action actually served. Once the
+      // pill closes, that exact Range must not fall back to the legacy button.
+      useEffect(() => {
+        if (nativeSelectionState === undefined || nativeSelectionState === null || selectionRangeKey.length === 0) {
+          return undefined
+        }
+        nativeSelectionState.activeRange = selectionRangeKey
+        return () => {
+          if (nativeSelectionState.activeRange === selectionRangeKey) {
+            nativeSelectionState.activeRange = ''
+            nativeSelectionState.dismissedRange = selectionRangeKey
+          }
+        }
+      }, [nativeSelectionState, selectionRangeKey])
 
       const capture = async () => {
         if (saving) return
@@ -3484,7 +3506,7 @@ window.__ModuleLoader__.load({
      * pressing the button cannot lose it to a focus change. Selections inside
      * the chat transcript are rebuilt as Markdown from the rendered DOM.
      */
-    function SelectionCapture({ ctx, store, t, nativeMenuAvailable }) {
+    function SelectionCapture({ ctx, store, t, nativeMenuAvailable, nativeSelectionState }) {
       const [anchor, setAnchor] = useState(null)
       const [payload, setPayload] = useState(null)
       const [toast, setToast] = useState(null)
@@ -3525,6 +3547,10 @@ window.__ModuleLoader__.load({
             setAnchor(null)
             return
           }
+          if (isDismissedByNative(nativeSelectionState, range)) {
+            setAnchor(null)
+            return
+          }
           let markdown = ''
           try {
             markdown = selectionToMarkdown(range)
@@ -3562,6 +3588,14 @@ window.__ModuleLoader__.load({
               }
               evaluate()
             } else {
+              // The native pill actually served this selection before it was
+              // dismissed (Esc, outside pointer, blur, etc.). Do not resurrect
+              // the legacy floating button for the same Range.
+              const served = nativeSelectionState?.activeRange
+              if (typeof served === 'string' && served.length > 0) {
+                nativeSelectionState.activeRange = ''
+                nativeSelectionState.dismissedRange = served
+              }
               schedule()
             }
           })
@@ -3570,6 +3604,7 @@ window.__ModuleLoader__.load({
         const onPointerDown = (event) => {
           if (event.button !== 0 || rootRef.current?.contains(event.target)) return
           pointerSelecting = true
+          if (nativeSelectionState !== undefined && nativeSelectionState !== null) nativeSelectionState.dismissedRange = ''
           if (timer !== null) {
             clearTimeout(timer)
             timer = null
@@ -3584,6 +3619,7 @@ window.__ModuleLoader__.load({
         const onKeyDown = (event) => {
           if (event.key !== 'Shift' || keyboardSelecting) return
           keyboardSelecting = true
+          if (nativeSelectionState !== undefined && nativeSelectionState !== null) nativeSelectionState.dismissedRange = ''
           if (timer !== null) {
             clearTimeout(timer)
             timer = null
@@ -3729,6 +3765,7 @@ window.__ModuleLoader__.load({
 
         const store = createStore(remote)
         ctx.effect(() => () => store.dispose(), 'sticky-notes: store')
+        const nativeSelectionState = { activeRange: '', dismissedRange: '' }
 
         seat('sticky-notes: tab type', () =>
           ctx.sidebarRightTabs.register({
@@ -3804,7 +3841,7 @@ window.__ModuleLoader__.load({
           ctx.slots.inject('conversation.chat.selection-actions', () =>
             ctx.slots.register(
               { name: 'conversation.chat.selection-actions', id: 'sticky-notes-capture-selection', order: 25, locale: NS },
-              (props) => h(SelectionActionCapture, { ...props, ctx, store }),
+              (props) => h(SelectionActionCapture, { ...props, ctx, store, nativeSelectionState }),
             ),
           ),
         )
@@ -3827,6 +3864,7 @@ window.__ModuleLoader__.load({
                 ctx,
                 store,
                 nativeMenuAvailable: () => hasMountedNativeCapture(document),
+                nativeSelectionState,
               }),
             ),
           ),
@@ -3845,6 +3883,7 @@ window.__ModuleLoader__.load({
         renderMarkdown,
         selectionToMarkdown,
         yieldToNativeSelection,
+        isDismissedByNative,
         hasMountedNativeCapture,
         domToMarkdown,
         titleOfText,
