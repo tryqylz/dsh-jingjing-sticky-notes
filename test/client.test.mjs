@@ -10,17 +10,22 @@ import vm from 'node:vm'
 const here = dirname(fileURLToPath(import.meta.url))
 
 /** Load the module in a VM and return the contribution it registers. */
-async function loadClient(globals = {}) {
+async function loadClient(globals = {}, ReactImpl = null) {
   const source = await readFile(join(here, '..', 'client.js'), 'utf8')
   let captured = null
+  const { window: windowGlobals, ...globalsWithoutWindow } = globals
   const sandbox = {
-    window: { __ModuleLoader__: { load: (definition) => { captured = definition } } },
+    window: {
+      __ModuleLoader__: { load: (definition) => { captured = definition } },
+      ...(windowGlobals ?? {}),
+    },
     console,
-    ...globals,
+    ...globalsWithoutWindow,
   }
   vm.runInNewContext(source, sandbox, { filename: 'client.js' })
   assert.ok(captured !== null, 'client.js did not call window.__ModuleLoader__.load')
-  const React = {
+  const React = ReactImpl ?? {
+    Fragment: Symbol('Fragment'),
     createElement: () => null,
     useState: () => [null, () => {}],
     useEffect: () => {},
@@ -34,6 +39,60 @@ async function loadClient(globals = {}) {
     return React
   })
   return { captured, plugin }
+}
+
+/** Minimal hook runtime for exercising one stateful action component directly. */
+function hookReact() {
+  const states = []
+  let cursor = 0
+  const refs = []
+  let refCursor = 0
+  const effects = []
+  let effectCursor = 0
+  const depsChanged = (left, right) => left === undefined || right === undefined
+    || left.length !== right.length || left.some((value, index) => !Object.is(value, right[index]))
+  return {
+    reset() {
+      cursor = 0
+      refCursor = 0
+      effectCursor = 0
+    },
+    unmount() {
+      for (const effect of effects) {
+        if (typeof effect?.cleanup === 'function') effect.cleanup()
+      }
+      effects.length = 0
+    },
+    React: {
+      Fragment: Symbol('Fragment'),
+      createElement(type, props, ...children) {
+        return { type, props: { ...(props ?? {}), children: children.length === 1 ? children[0] : children } }
+      },
+      useState(initial) {
+        const index = cursor++
+        if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial
+        return [states[index], (next) => {
+          states[index] = typeof next === 'function' ? next(states[index]) : next
+        }]
+      },
+      useRef(initial) {
+        const index = refCursor++
+        if (!(index in refs)) refs[index] = { current: initial }
+        return refs[index]
+      },
+      useEffect(effect, deps) {
+        const index = effectCursor++
+        const previous = effects[index]
+        if (previous !== undefined && !depsChanged(previous.deps, deps)) return
+        if (typeof previous?.cleanup === 'function') previous.cleanup()
+        const cleanup = effect()
+        effects[index] = { deps, cleanup: typeof cleanup === 'function' ? cleanup : null }
+      },
+      useMemo: (factory) => factory(),
+      useCallback: (callback) => callback,
+      useSyncExternalStore: () => null,
+    },
+  }
 }
 
 /** Minimal DOM node for the DOM→Markdown converter tests. */
@@ -74,12 +133,33 @@ test('client contribution exposes its seats and debug internals', async () => {
   assert.deepEqual(Array.from(plugin.inject), ['slots', 'remote', 'locale', 'sessions', 'sidebarRightTabs', 'sidebarRight', 'uiSession'])
   assert.equal(typeof plugin.__internals.renderMarkdown, 'function')
   assert.equal(typeof plugin.__internals.selectionToMarkdown, 'function')
+  assert.equal(typeof plugin.__internals.yieldToNativeSelection, 'function')
+  assert.equal(typeof plugin.__internals.isDismissedByNative, 'function')
+  assert.equal(typeof plugin.__internals.hasMountedNativeCapture, 'function')
   assert.equal(typeof plugin.__internals.domToMarkdown, 'function')
   assert.equal(typeof plugin.__internals.titleOfText, 'function')
   assert.equal(typeof plugin.__internals.insertIntoComposer, 'function')
   assert.equal(typeof plugin.__internals.noteAddressOf, 'function')
   assert.equal(typeof plugin.__internals.noteIdOfAddress, 'function')
   assert.equal(typeof plugin.__internals.floatingNoteTabIds, 'function')
+})
+
+test('floating capture yields only inside chat flow while the native action is actually mounted', async () => {
+  const { plugin } = await loadClient()
+  const { yieldToNativeSelection, hasMountedNativeCapture } = plugin.__internals
+  const insideChat = { closest: (selector) => (selector === '[data-chat-flow]' ? {} : null) }
+  const outsideChat = { closest: () => null }
+
+  assert.equal(yieldToNativeSelection(insideChat, true), true)
+  // Slot registration alone does not count: streaming and cross-source
+  // selections never mount the pill, so they keep the floating fallback.
+  assert.equal(yieldToNativeSelection(insideChat, false), false)
+  // Non-chat surfaces never have the native quote pill, so they keep their floating button.
+  assert.equal(yieldToNativeSelection(outsideChat, true), false)
+  assert.equal(yieldToNativeSelection(null, true), false)
+  assert.equal(hasMountedNativeCapture({ querySelector: () => ({}) }), true)
+  assert.equal(hasMountedNativeCapture({ querySelector: () => null }), false)
+  assert.equal(hasMountedNativeCapture({}), false)
 })
 
 test('note tab addresses round-trip and reject foreign or malformed addresses', async () => {
@@ -178,6 +258,7 @@ test('apply registers the note resource tab, its body, and its live title', asyn
   const definitions = []
   const bodies = []
   const titles = []
+  const selectionActions = []
   const ctx = {
     effect: (register) => register(),
     locale: { register: () => {}, bind: () => (key) => key },
@@ -186,6 +267,7 @@ test('apply registers the note resource tab, its body, and its live title', asyn
       register: (config, component) => {
         if (config.name === 'sidebar.right.pane.tab') bodies.push({ config, component })
         else if (config.name === 'sidebar.right.pane.tab.title') titles.push({ config, component })
+        else if (config.name === 'conversation.chat.selection-actions') selectionActions.push({ config, component })
         return () => {}
       },
     },
@@ -204,7 +286,214 @@ test('apply registers the note resource tab, its body, and its live title', asyn
   assert.equal(noteType.title('dsh-resource://sticky-note/abc123'), 'default.title')
   assert.ok(bodies.some((entry) => entry.config.key === 'dsh-jingjing-sticky-notes/note'))
   assert.ok(titles.some((entry) => entry.config.key === 'dsh-jingjing-sticky-notes/note'))
+  assert.equal(selectionActions.length, 1)
+  assert.equal(selectionActions[0].config.id, 'sticky-notes-capture-selection')
+  assert.equal(typeof selectionActions[0].component, 'function')
   assert.equal(styles.length, 1)
+})
+
+/** Exercise the registered native action component with a tiny hook runtime. */
+async function mountNativeAction(create = async () => ({ ok: true, value: { ok: true, value: { note: { id: 'n1' } } } })) {
+  const hooks = hookReact()
+  const remoteCalls = []
+  const cleared = []
+  const dismissed = []
+  const remote = {
+    async create(payload) {
+      remoteCalls.push(payload)
+      return create(payload, remoteCalls.length)
+    },
+  }
+  const nodeA = { id: 'selection-a' }
+  const nodeB = { id: 'selection-b' }
+  const makeRange = (node, length) => {
+    const cloned = () => ({
+      startContainer: node,
+      startOffset: 0,
+      endContainer: node,
+      endOffset: length,
+      cloneRange: cloned,
+    })
+    return cloned()
+  }
+  const browser = { text: '选取的文字', range: makeRange(nodeA, 5), readable: true }
+  const messages = {
+    'default.title': '便签',
+    'capture.selection': '存为便签',
+    'status.saving': '保存中…',
+    'capture.needSession': '请先打开一个会话',
+    'error.generic': '操作失败',
+    'error.code.limit': '便签数量已达上限，请先删除一些',
+  }
+  const t = (key) => messages[key] ?? key
+  const documentStub = {
+    createElement: () => ({ dataset: {}, textContent: '', remove() {} }),
+    head: { appendChild() {} },
+  }
+  const { plugin } = await loadClient({
+    document: documentStub,
+    window: {
+      getSelection: () => ({
+        get rangeCount() { return browser.range === null ? 0 : 1 },
+        getRangeAt: () => browser.range,
+        toString: () => browser.text,
+      }),
+    },
+  }, hooks.React)
+  let action = null
+  const ctx = {
+    effect: (register) => register(),
+    locale: { register: () => {}, bind: () => (key) => key },
+    slots: {
+      inject: (_name, factory) => factory(),
+      register: (config, component) => {
+        if (config.name === 'conversation.chat.selection-actions') action = { config, component }
+        return () => {}
+      },
+    },
+    remote: { $mount: async () => {} },
+    get: (name) => (name === 'remote.stickyNotes' ? remote : undefined),
+    sidebarRightTabs: { register: () => () => {} },
+  }
+  await plugin.apply(ctx)
+  assert.ok(action !== null, 'native selection action was not registered')
+  const props = {
+    sessionId: 'session-1',
+    readText: () => (browser.readable ? browser.text : null),
+    clearSelection: () => { cleared.push(browser.range) },
+    dismiss: () => { dismissed.push(browser.range) },
+    t,
+  }
+  return {
+    hooks,
+    plugin,
+    browser,
+    nodeA,
+    nodeB,
+    makeRange,
+    remoteCalls,
+    cleared,
+    dismissed,
+    nativeState: () => action.component(props).props.nativeSelectionState,
+    render() {
+      let tree = null
+      // A second pass reflects state updates performed by effects (for example
+      // resetting the old error/saving state when the selection text changes).
+      for (let pass = 0; pass < 2; pass++) {
+        hooks.reset()
+        const wrapper = action.component(props)
+        tree = wrapper.type(wrapper.props)
+      }
+      return tree
+    },
+  }
+}
+
+test('native selection action saves a note and clears the selection it captured', async () => {
+  const harness = await mountNativeAction()
+  const tree = harness.render()
+  assert.equal(tree.type, 'button')
+  assert.equal(tree.props['data-dsn-native-capture'], '')
+  assert.equal(tree.props.disabled, false)
+
+  tree.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(harness.remoteCalls.length, 1)
+  assert.deepEqual(JSON.parse(JSON.stringify(harness.remoteCalls[0])), {
+    title: '选取的文字',
+    body: '选取的文字',
+    scope: 'session',
+    sessionId: 'session-1',
+  })
+  assert.equal(harness.cleared.length, 1)
+  assert.equal(harness.dismissed.length, 1)
+})
+
+test('native selection action tombstones its served Range when dismissed', async () => {
+  const harness = await mountNativeAction()
+  harness.render()
+  const state = harness.nativeState()
+  const served = state.activeRange
+  assert.equal(typeof served, 'string')
+  assert.notEqual(served, '')
+  assert.equal(state.dismissedRange, '')
+  assert.equal(harness.plugin.__internals.isDismissedByNative(state, harness.makeRange(harness.nodeA, 5)), false)
+
+  harness.hooks.unmount()
+  assert.equal(state.activeRange, '')
+  assert.equal(state.dismissedRange, served)
+  assert.equal(harness.plugin.__internals.isDismissedByNative(state, harness.makeRange(harness.nodeA, 5)), true)
+  // The same text at another Range is a new selection and may use fallback again.
+  assert.equal(harness.plugin.__internals.isDismissedByNative(state, harness.makeRange(harness.nodeB, 5)), false)
+})
+
+test('native selection action reports failure inline and clears it for a new selection', async () => {
+  const harness = await mountNativeAction(async () => ({
+    ok: true,
+    value: { ok: false, error: { code: 'limit', message: 'host fallback' } },
+  }))
+  let tree = harness.render()
+  tree.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  tree = harness.render()
+  assert.equal(tree.type, harness.hooks.React.Fragment)
+  const [alert, button] = tree.props.children
+  assert.equal(alert.props.role, 'alert')
+  assert.equal(alert.props.children, '便签数量已达上限，请先删除一些')
+  assert.equal(button.props.disabled, false)
+  assert.equal(harness.cleared.length, 0)
+  assert.equal(harness.dismissed.length, 0)
+
+  // Same visible text at a different Range must still count as a new selection.
+  harness.browser.range = harness.makeRange(harness.nodeB, 5)
+  tree = harness.render()
+  assert.equal(tree.type, 'button')
+  assert.equal(tree.props['aria-label'], '存为便签')
+})
+
+test('a late save neither clears a newer selection nor writes an old error into it', async () => {
+  let resolveCreate
+  const pending = new Promise((resolve) => { resolveCreate = resolve })
+  const harness = await mountNativeAction(() => pending)
+  let tree = harness.render()
+  tree.props.onClick()
+  tree = harness.render()
+  assert.equal(tree.props.disabled, true)
+  assert.equal(tree.props['aria-label'], '保存中…')
+
+  harness.browser.text = '新的选区'
+  harness.browser.range = harness.makeRange(harness.nodeB, 4)
+  tree = harness.render()
+  assert.equal(tree.props.disabled, false)
+
+  resolveCreate({ ok: true, value: { ok: true, value: { note: { id: 'old' } } } })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(harness.cleared.length, 0, 'late success cleared the newer selection')
+  assert.equal(harness.dismissed.length, 0, 'late success dismissed the newer pill')
+  tree = harness.render()
+  assert.equal(tree.type, 'button')
+  assert.equal(tree.props.disabled, false)
+})
+
+test('a failure from an older selection never appears on the newer selection', async () => {
+  let resolveCreate
+  const pending = new Promise((resolve) => { resolveCreate = resolve })
+  const harness = await mountNativeAction(() => pending)
+  let tree = harness.render()
+  tree.props.onClick()
+
+  harness.browser.text = '新的选区'
+  harness.browser.range = harness.makeRange(harness.nodeB, 4)
+  tree = harness.render()
+  assert.equal(tree.type, 'button')
+
+  resolveCreate({ ok: true, value: { ok: false, error: { code: 'limit', message: 'old failure' } } })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  tree = harness.render()
+  assert.equal(tree.type, 'button', 'old failure replaced the new selection action')
+  assert.equal(tree.props.disabled, false)
+  assert.equal(harness.cleared.length, 0)
+  assert.equal(harness.dismissed.length, 0)
 })
 
 

@@ -171,6 +171,18 @@ When "Pin note" rebuilds Markdown from the rendered DOM, each rendered formula i
 TeX source in `<annotation encoding="application/x-tex">`: display math becomes `$$…$$` and inline
 math becomes `$…$`, so KaTeX's HTML structure never gets copied into the note.
 
+In the chat transcript, "Pin note" is rendered to the right of Quote by the host's native
+`conversation.chat.selection-actions` slot. The host owns visibility, placement and dismissal, so
+there is no second floating overlay. The legacy `shell.overlay` button yields inside
+`[data-chat-flow]` only while our native action is actually mounted in that pill. The fallback waits
+for the pointer/Shift selection gesture to finish and yields immediately when the native action
+mounts, so the old button never flashes before the native pill. Once the native pill has served a
+selection, closing it with Escape, a right click, blur or an outside click does not restore the
+legacy button for the same Range; fallback is only for selections that never received a native
+entry. Streaming replies, selections spanning messages or multiple sources, and sessions where the
+host does not offer the native pill keep the floating button. Non-chat surfaces such as sidebar
+file previews, and older DSH versions without the slot, also keep it as a fallback.
+
 ## Native preview
 
 The detail action bar and the floating toolbar both offer a "Native preview" button: the note's `.md`
