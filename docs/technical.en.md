@@ -244,10 +244,13 @@ dsh plugin --profile desktop add link:D:/path/to/dsh-jingjing-sticky-notes
 
 ## Compatibility
 
-- Targets DeepSeek Harness `>=0.2.1-rc.2 <0.4.0` (desktop and Web); both 0.2.x and 0.3.x are
-  supported, and the current verification environment is `0.3.0-rc.3`;
+- Targets DeepSeek Harness `>=0.2.1-rc.2 <0.5.0-0` (desktop and Web); 0.2.x, 0.3.x and 0.4.x are
+  supported, and the current verification environment is `0.4.0-rc.1`;
 - DSH 0.3 removed the `@deepseek-ai/dsh-session/surface` subpath export; the Host imports
   `deriveEventMessage` and `isAppendSurfaceEvent` from the `@deepseek-ai/dsh-session` package root;
+- Under DSH 0.4.0-rc.1 the Host entry import, the 13 Remote method markers, and the interfaces the
+  plugin uses (`sessionPersistence`, `sidebarRight`, `sidebarRightTabs`, `uiSession`,
+  `conversation.input.for`, `sessions.scope`, `workspaceRegistry.archivedSessionIds`) were verified;
 - The Host uses only Node built-ins plus host-provided peer dependencies (`@deepseek-ai/cordis`,
   `dsh-session`, `dsh-typert-protocol`);
 - The Client depends only on the host-injected `react` and bundles nothing extra; KaTeX's JS and
